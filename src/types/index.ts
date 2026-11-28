@@ -251,6 +251,12 @@ export interface CatalogStore {
   loadExams: () => Promise<void>
   loadBooks: (examId: string) => Promise<Book[]>
   loadChapters: (bookId: string) => Promise<Chapter[]>
+  /** Seed the store (and Dexie) with catalog data fetched during SSR. */
+  hydrateCatalog: (data: {
+    exams?: Exam[]
+    books?: Book[]
+    chapters?: Chapter[]
+  }) => Promise<void>
   setExams: (exams: Exam[]) => void
   setBooks: (books: Book[]) => void
   setChapters: (chapters: Chapter[]) => void

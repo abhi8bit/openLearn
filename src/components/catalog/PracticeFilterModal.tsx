@@ -12,9 +12,11 @@ import { Loader2 } from 'lucide-react'
 import { selectQuestions } from '@/lib/session/selection'
 import { currentUserId } from '@/lib/session/sync'
 import { getDeviceId } from '@/lib/device'
+import { hasSourceSelection, type SourceSelection } from '@/lib/source-filter'
 import type { QuestionFilter } from '@/types'
 
 type MistakeMode = 'all' | 'incorrect' | 'skipped' | 'incorrect_skipped' | 'correct' | 'unseen'
+type Counts = { incorrect: number; skipped: number; correct: number; unseen: number; all: number }
 
 const MAX_COUNT = 200
 const DEFAULT_COUNT = 25
@@ -28,7 +30,9 @@ interface PracticeFilterModalProps {
   examId: string
   bookId: string | null
   chapterId: string | null
-  counts: { incorrect: number; skipped: number; correct: number; unseen: number; all: number }
+  counts: Counts
+  /** When set, only questions from these sources are selectable. */
+  sourceSelection?: SourceSelection
   onStart: (filter: QuestionFilter, ids: string[], filters?: QuestionFilter[]) => void | Promise<void>
 }
 
@@ -42,21 +46,63 @@ export function PracticeFilterModal({
   bookId,
   chapterId,
   counts,
+  sourceSelection,
   onStart,
 }: PracticeFilterModalProps) {
   const [mode, setMode] = useState<MistakeMode>('incorrect')
   const [count, setCount] = useState(DEFAULT_COUNT)
   const [shuffle, setShuffle] = useState(false)
   const [starting, setStarting] = useState(false)
+  const [sourceCounts, setSourceCounts] = useState<Counts | null>(null)
+
+  const sourceActive = hasSourceSelection(sourceSelection)
+  const effectiveCounts = sourceCounts ?? counts
+  const chapterIdsKey = chapterIds.join(',')
+  const sourceKey = `${sourceSelection?.platform ?? ''}|${(sourceSelection?.testKeys ?? []).join(',')}`
+
+  // Chapter counters are for every question in the chapter. With a source
+  // filter active, recompute the buckets from the filtered question rows.
+  useEffect(() => {
+    if (!open || !sourceActive) {
+      setSourceCounts(null)
+      return
+    }
+    let cancelled = false
+    ;(async () => {
+      const userId = await currentUserId()
+      const deviceId = getDeviceId()
+      const markedScopeIds = [chapterId ?? bookId ?? examId].filter(Boolean) as string[]
+      const result = await selectQuestions({
+        chapterIds,
+        filter: 'all',
+        userId,
+        deviceId,
+        markedScopeIds,
+        sourceSelection,
+      })
+      if (cancelled) return
+      setSourceCounts({
+        all: result.counts.all,
+        correct: result.counts.correct,
+        incorrect: result.counts.incorrect,
+        skipped: result.counts.skipped,
+        unseen: result.counts.unseen,
+      })
+    })().catch(() => {
+      if (!cancelled) setSourceCounts(null)
+    })
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, sourceActive, chapterIdsKey, sourceKey, chapterId, bookId, examId])
 
   const availableFor = (m: MistakeMode): number => {
     switch (m) {
-      case 'all': return counts.all
-      case 'incorrect': return counts.incorrect
-      case 'skipped': return counts.skipped
-      case 'incorrect_skipped': return counts.incorrect + counts.skipped
-      case 'correct': return counts.correct
-      case 'unseen': return counts.unseen
+      case 'all': return effectiveCounts.all
+      case 'incorrect': return effectiveCounts.incorrect
+      case 'skipped': return effectiveCounts.skipped
+      case 'incorrect_skipped': return effectiveCounts.incorrect + effectiveCounts.skipped
+      case 'correct': return effectiveCounts.correct
+      case 'unseen': return effectiveCounts.unseen
     }
   }
 
@@ -74,7 +120,7 @@ export function PracticeFilterModal({
     setMode(next)
     setCount(Math.min(availableFor(next) || DEFAULT_COUNT, DEFAULT_COUNT))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, counts.all, counts.incorrect, counts.skipped, counts.correct, counts.unseen])
+  }, [open, effectiveCounts.all, effectiveCounts.incorrect, effectiveCounts.skipped, effectiveCounts.correct, effectiveCounts.unseen])
 
   useEffect(() => {
     if (!open) return
@@ -92,8 +138,8 @@ export function PracticeFilterModal({
 
       if (mode === 'incorrect_skipped') {
         const [wrong, skipped] = await Promise.all([
-          selectQuestions({ chapterIds, filter: 'incorrect', userId, deviceId, markedScopeIds }),
-          selectQuestions({ chapterIds, filter: 'skipped', userId, deviceId, markedScopeIds }),
+          selectQuestions({ chapterIds, filter: 'incorrect', userId, deviceId, markedScopeIds, sourceSelection }),
+          selectQuestions({ chapterIds, filter: 'skipped', userId, deviceId, markedScopeIds, sourceSelection }),
         ])
         let ids = Array.from(new Set([...wrong.ids, ...skipped.ids]))
         if (shuffle) {
@@ -117,6 +163,7 @@ export function PracticeFilterModal({
         markedScopeIds,
         limit: resolvedCount,
         shuffle,
+        sourceSelection,
       })
       await onStart(filter, result.ids)
       onOpenChange(false)
@@ -126,12 +173,12 @@ export function PracticeFilterModal({
   }
 
   const pills: Array<{ key: MistakeMode; label: string }> = [
-    { key: 'all', label: `All (${counts.all})` },
-    { key: 'incorrect', label: `Wrong (${counts.incorrect})` },
-    { key: 'skipped', label: `Skipped (${counts.skipped})` },
-    { key: 'incorrect_skipped', label: `Wrong + Skipped (${counts.incorrect + counts.skipped})` },
-    { key: 'correct', label: `Correct (${counts.correct})` },
-    { key: 'unseen', label: `Unseen (${counts.unseen})` },
+    { key: 'all', label: `All (${effectiveCounts.all})` },
+    { key: 'incorrect', label: `Wrong (${effectiveCounts.incorrect})` },
+    { key: 'skipped', label: `Skipped (${effectiveCounts.skipped})` },
+    { key: 'incorrect_skipped', label: `Wrong + Skipped (${effectiveCounts.incorrect + effectiveCounts.skipped})` },
+    { key: 'correct', label: `Correct (${effectiveCounts.correct})` },
+    { key: 'unseen', label: `Unseen (${effectiveCounts.unseen})` },
   ]
 
   return (
@@ -150,6 +197,12 @@ export function PracticeFilterModal({
                 {scope}
               </span>
             </p>
+            {sourceActive && (
+              <p className="mt-1 text-xs" style={{ color: 'var(--accent-text)' }}>
+                Source: {sourceSelection?.platform ?? 'All platforms'}
+                {(sourceSelection?.testKeys.length ?? 0) > 0 && ` · ${sourceSelection!.testKeys.length} tests`}
+              </p>
+            )}
           </div>
 
           <div>

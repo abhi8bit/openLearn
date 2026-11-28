@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import { QuestionCard } from './QuestionCard'
-import { RightPanel } from './RightPanel'
+import { RightPanel, type NavSortBy } from './RightPanel'
 import { ReportProblemModal } from './ReportProblemModal'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { LanguageToggle } from '@/components/ui/LanguageToggle'
@@ -75,6 +75,22 @@ export function SessionLayout() {
   const [currentChapterName, setCurrentChapterName] = useState<string | null>(null)
   const [currentBookName, setCurrentBookName] = useState<string | null>(null)
   const [currentStoragePrefix, setCurrentStoragePrefix] = useState<string | null>(null)
+  const [navSortBy, setNavSortBy] = useState<NavSortBy>('default')
+  const [chapterNames, setChapterNames] = useState<Record<string, string>>({})
+
+  // Chapter labels for the nav-grid "Chapter" sort (shared by both panels).
+  useEffect(() => {
+    let cancelled = false
+    db.chapters.toArray()
+      .then((chapters) => {
+        if (cancelled) return
+        const names: Record<string, string> = {}
+        for (const chapter of chapters) names[chapter.id] = chapter.name
+        setChapterNames(names)
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
 
   const {
     sessionId,
@@ -997,6 +1013,9 @@ export function SessionLayout() {
             sectionQuestionRanges={sectionQuestionRanges}
             currentSectionIndex={currentSectionIndex}
             submittedSectionIndices={submittedSectionIndices}
+            sortBy={navSortBy}
+            onSortByChange={setNavSortBy}
+            chapterNames={chapterNames}
           />
         </div>
       </div>
@@ -1024,6 +1043,9 @@ export function SessionLayout() {
             sectionQuestionRanges={sectionQuestionRanges}
             currentSectionIndex={currentSectionIndex}
             submittedSectionIndices={submittedSectionIndices}
+            sortBy={navSortBy}
+            onSortByChange={setNavSortBy}
+            chapterNames={chapterNames}
           />
         </SheetContent>
       </Sheet>

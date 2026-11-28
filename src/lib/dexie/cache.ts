@@ -161,15 +161,18 @@ export async function getCachedOrFetchChapter(chapterId: string): Promise<Chapte
   return chapterData
 }
 
-interface QuestionIdResult {
+/** Lightweight per-question row shared by selection and source faceting. */
+export interface QuestionSourceRow {
   id: string
   chapterId: string
   sourceStatus: SourceStatus | null
+  platform: string | null
+  testId: string | null
+  testTitle: string | null
+  questionSource: string | null
 }
 
-export async function getQuestionIdsForChapters(
-  chapterIds: string[]
-): Promise<QuestionIdResult[]> {
+async function loadQuestionSourceRows(chapterIds: string[]): Promise<QuestionSourceRow[]> {
   if (chapterIds.length === 0) return []
 
   const chapterMetas = await db.chapters.bulkGet(chapterIds)
@@ -177,14 +180,22 @@ export async function getQuestionIdsForChapters(
     chapterMetas.filter((c): c is Chapter => c !== undefined).map((c) => [c.id, c])
   )
   const uncachedChapterIds: string[] = []
-  const results: QuestionIdResult[] = []
+  const results: QuestionSourceRow[] = []
 
   for (const chapterId of chapterIds) {
     const cached = await db.chapterData.get(chapterId)
     const meta = chapterMetaMap.get(chapterId)
     if (cached && cached.contentVersion === (meta?.content_version ?? null)) {
       for (const q of cached.questions) {
-        results.push({ id: q.id, chapterId, sourceStatus: q.source_status ?? null })
+        results.push({
+          id: q.id,
+          chapterId,
+          sourceStatus: q.source_status ?? null,
+          platform: q.source_platform ?? null,
+          testId: q.source_test_id ?? null,
+          testTitle: q.source_test_title ?? null,
+          questionSource: q.question_source ?? null,
+        })
       }
     } else {
       uncachedChapterIds.push(chapterId)
@@ -194,11 +205,32 @@ export async function getQuestionIdsForChapters(
   if (uncachedChapterIds.length > 0) {
     const fetched = await fetchQuestionIdsByChapters(uncachedChapterIds)
     for (const row of fetched) {
-      results.push({ id: row.id, chapterId: row.chapter_id, sourceStatus: row.source_status ?? null })
+      results.push({
+        id: row.id,
+        chapterId: row.chapter_id,
+        sourceStatus: row.source_status ?? null,
+        platform: row.source_platform ?? null,
+        testId: row.source_test_id ?? null,
+        testTitle: row.source_test_title ?? null,
+        questionSource: row.question_source ?? null,
+      })
     }
   }
 
   return results
+}
+
+export async function getQuestionIdsForChapters(
+  chapterIds: string[]
+): Promise<QuestionSourceRow[]> {
+  return loadQuestionSourceRows(chapterIds)
+}
+
+/** Source/provenance metadata only — no question text, options or solutions. */
+export async function getQuestionSourceRowsForChapters(
+  chapterIds: string[]
+): Promise<QuestionSourceRow[]> {
+  return loadQuestionSourceRows(chapterIds)
 }
 
 // ── Question Progress (right/wrong tracking) ──

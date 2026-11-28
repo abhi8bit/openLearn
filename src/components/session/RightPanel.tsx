@@ -4,8 +4,11 @@ import { useState, useMemo } from 'react'
 import { NavGrid } from './NavGrid'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { CheckCircle2, Flag, XCircle, MinusCircle, Lock } from 'lucide-react'
+import { ArrowUpDown, CheckCircle2, Flag, XCircle, MinusCircle, Lock } from 'lucide-react'
+import { compareNatural } from '@/lib/natural-sort'
 import type { Concept, Question, LocalAnswer, SessionType, SectionConfig } from '@/types'
+
+export type NavSortBy = 'default' | 'chapter' | 'topic' | 'exam'
 
 interface RightPanelProps {
   concepts: Concept[]
@@ -25,6 +28,10 @@ interface RightPanelProps {
   sectionQuestionRanges?: Array<{ start: number; end: number }>
   currentSectionIndex?: number
   submittedSectionIndices?: Set<number>
+  // Shared between desktop panel and mobile sheet so both stay in sync.
+  sortBy?: NavSortBy
+  onSortByChange?: (sort: NavSortBy) => void
+  chapterNames?: Record<string, string>
 }
 
 type ResultFilter = 'all' | 'correct' | 'wrong' | 'skipped'
@@ -46,6 +53,9 @@ export function RightPanel({
   sectionQuestionRanges = [],
   currentSectionIndex = 0,
   submittedSectionIndices,
+  sortBy,
+  onSortByChange,
+  chapterNames,
 }: RightPanelProps) {
   const conceptCount = concepts.length
   const totalQuestions = questions.length
@@ -60,14 +70,57 @@ export function RightPanel({
   const skippedCount = totalQuestions - answeredCount
 
   const [resultFilter, setResultFilter] = useState<ResultFilter>('all')
+  const [internalSortBy, setInternalSortBy] = useState<NavSortBy>('default')
+  const activeSortBy = sortBy ?? internalSortBy
+  const setActiveSortBy = onSortByChange ?? setInternalSortBy
 
-  const filteredQuestions = questions.filter((q) => {
-    const a = answers[q.id]
-    if (resultFilter === 'correct') return a?.isCorrect === true
-    if (resultFilter === 'wrong') return a?.selectedOption && !a?.isCorrect
-    if (resultFilter === 'skipped') return !a?.selectedOption
-    return true
-  })
+  // Display order holds *original* question indices. NavGrid uses them for
+  // labels and navigation, so sorting/filtering never changes what Q1 means.
+  const displayOrder = useMemo(() => {
+    const order = questions
+      .map((_, i) => i)
+      .filter((i) => {
+        const q = questions[i]
+        const a = answers[q.id]
+        if (resultFilter === 'correct') return a?.isCorrect === true
+        if (resultFilter === 'wrong') return Boolean(a?.selectedOption && !a?.isCorrect)
+        if (resultFilter === 'skipped') return !a?.selectedOption
+        return true
+      })
+
+    if (activeSortBy === 'default') return order
+
+    const sortValue = (i: number): string => {
+      const q = questions[i]
+      if (activeSortBy === 'chapter') return chapterNames?.[q.chapter_id] ?? q.chapter_id ?? ''
+      if (activeSortBy === 'topic') return q.category ?? ''
+      return q.source_test_title ?? q.question_source ?? q.source_platform ?? ''
+    }
+
+    return order.sort((a, b) => {
+      const byLabel = compareNatural(sortValue(a), sortValue(b))
+      if (byLabel !== 0) return byLabel
+      const numberA = questions[a].question_number ?? Number.MAX_SAFE_INTEGER
+      const numberB = questions[b].question_number ?? Number.MAX_SAFE_INTEGER
+      if (numberA !== numberB) return numberA - numberB
+      return a - b
+    })
+  }, [questions, answers, resultFilter, activeSortBy, chapterNames])
+
+  const groupLabels = useMemo(() => {
+    if (activeSortBy === 'default') return undefined
+    const labels: Record<number, string> = {}
+    questions.forEach((q, i) => {
+      if (activeSortBy === 'chapter') {
+        labels[i] = chapterNames?.[q.chapter_id] ?? q.chapter_id ?? 'Unknown chapter'
+      } else if (activeSortBy === 'topic') {
+        labels[i] = q.category ?? 'Other topic'
+      } else {
+        labels[i] = q.source_test_title ?? q.question_source ?? q.source_platform ?? 'Other exam'
+      }
+    })
+    return labels
+  }, [activeSortBy, questions, chapterNames])
 
   // Per-section stats for sectioned exams
   const sectionStats = useMemo(() => {
@@ -205,6 +258,29 @@ export function RightPanel({
         )}
       </div>
 
+      {/* Navigation sort — Q numbers always keep their session position */}
+      <div style={{ padding: '0 16px 8px', display: 'flex', alignItems: 'center', gap: 6 }}>
+        <ArrowUpDown style={{ width: 12, height: 12, color: 'var(--text-tertiary)' }} />
+        <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--text-secondary)' }}>Sort</span>
+        <select
+          aria-label="Sort question navigation"
+          value={activeSortBy}
+          onChange={(e) => setActiveSortBy(e.target.value as NavSortBy)}
+          className="h-7 rounded px-1 text-xs"
+          style={{
+            flex: 1,
+            background: 'var(--bg-input)',
+            border: '1px solid var(--border-subtle)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <option value="default">Session order</option>
+          <option value="chapter">Chapter</option>
+          <option value="topic">Topic</option>
+          <option value="exam">Exam / Test</option>
+        </select>
+      </div>
+
       {/* Current question category */}
       {(bookName || chapterName) && !hasSections && sessionType !== 'mock' && (
         <div style={{ padding: '0 16px 8px', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -228,7 +304,7 @@ export function RightPanel({
         <ScrollArea className="h-full p-4">
           <NavGrid
             concepts={concepts}
-            questions={isSubmitted ? filteredQuestions : questions}
+            questions={questions}
             answers={answers}
             currentIndex={currentIndex}
             visitedIndices={visitedIndices}
@@ -239,6 +315,8 @@ export function RightPanel({
             sectionQuestionRanges={sectionQuestionRanges}
             currentSectionIndex={currentSectionIndex}
             submittedSectionIndices={submittedSectionIndices}
+            questionOrder={displayOrder}
+            groupLabels={groupLabels}
           />
         </ScrollArea>
       </div>

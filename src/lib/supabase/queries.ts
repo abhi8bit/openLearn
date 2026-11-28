@@ -195,6 +195,10 @@ export interface QuestionIdResult {
   id: string
   chapter_id: string
   source_status: SourceStatus | null
+  source_platform: string | null
+  source_test_id: string | null
+  source_test_title: string | null
+  question_source: string | null
 }
 
 export async function fetchQuestionIdsByChapters(
@@ -205,22 +209,33 @@ export async function fetchQuestionIdsByChapters(
   const supabase = createClient()
   const PAGE = 1000
   const BATCH = 50
+  const BASIC_COLUMNS = 'id, chapter_id, source_status'
+  const SOURCE_COLUMNS = `${BASIC_COLUMNS}, source_platform, source_test_id, source_test_title, question_source`
   const out: QuestionIdResult[] = []
 
   for (let i = 0; i < chapterIds.length; i += BATCH) {
     const batch = chapterIds.slice(i, i + BATCH)
     let from = 0
+    let selectColumns = SOURCE_COLUMNS
     for (;;) {
       let query = supabase
         .from('questions')
-        .select('id, chapter_id, source_status')
+        .select(selectColumns)
         .in('chapter_id', batch)
         .order('id')
         .range(from, from + PAGE - 1)
       if (opts.statuses?.length) query = query.in('source_status', opts.statuses)
       const { data, error } = await query
-      if (error) throw error
-      out.push(...((data ?? []) as QuestionIdResult[]))
+      if (error) {
+        // Older schemas may not have the provenance columns yet. Fall back to
+        // the basic selection so mocks/practice keep working.
+        if (selectColumns !== BASIC_COLUMNS) {
+          selectColumns = BASIC_COLUMNS
+          continue
+        }
+        throw error
+      }
+      out.push(...((data ?? []) as unknown as QuestionIdResult[]))
       if (!data || data.length < PAGE) break
       from += PAGE
     }

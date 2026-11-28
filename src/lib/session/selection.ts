@@ -1,5 +1,6 @@
 import { db } from '@/lib/dexie/db'
 import { getLocalProgressMap, getQuestionIdsForChapters } from '@/lib/dexie/cache'
+import { matchesQuestionSource, type SourceSelection } from '@/lib/source-filter'
 import type { LocalQuestionProgress, QuestionFilter, SourceStatus } from '@/types'
 
 export function effectiveStatus(
@@ -19,6 +20,8 @@ export interface SelectArgs {
   markedScopeIds?: string[]
   limit?: number
   shuffle?: boolean
+  /** Restrict selection to a platform and/or specific attempted tests. */
+  sourceSelection?: SourceSelection
 }
 
 export interface SelectionResult {
@@ -38,7 +41,10 @@ export async function selectQuestions(args: SelectArgs): Promise<SelectionResult
   const counts = { all: 0, correct: 0, incorrect: 0, skipped: 0, unknown: 0, unseen: 0 }
   if (chapterIds.length === 0) return { ids: [], counts }
 
-  const rows = await getQuestionIdsForChapters(chapterIds)
+  const allRows = await getQuestionIdsForChapters(chapterIds)
+  const rows = args.sourceSelection
+    ? allRows.filter((row) => matchesQuestionSource(row, args.sourceSelection))
+    : allRows
   const progress = await getLocalProgressMap(userId, deviceId)
 
   const withStatus = rows.map((row) => {

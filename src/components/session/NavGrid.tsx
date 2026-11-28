@@ -19,6 +19,10 @@ interface NavGridProps {
   sectionQuestionRanges?: Array<{ start: number; end: number }>
   currentSectionIndex?: number
   submittedSectionIndices?: Set<number>
+  /** Original question indices in display order (default: 0..n-1). */
+  questionOrder?: number[]
+  /** Optional group heading per original question index. */
+  groupLabels?: Record<number, string>
 }
 
 export function NavGrid({
@@ -34,9 +38,15 @@ export function NavGrid({
   sectionQuestionRanges = [],
   currentSectionIndex = 0,
   submittedSectionIndices,
+  questionOrder,
+  groupLabels,
 }: NavGridProps) {
   const conceptCount = concepts.length
   const hasSections = sectionConfigs.length > 0 && sectionQuestionRanges.length > 0
+  const displayOrder = useMemo(
+    () => questionOrder ?? questions.map((_, i) => i),
+    [questionOrder, questions],
+  )
 
   const conceptBlocks = useMemo(() => {
     const result: { label: string; index: number; color: string }[] = []
@@ -92,8 +102,12 @@ export function NavGrid({
         continue
       }
 
-      for (let qi = range.start; qi < range.end && qi < questions.length; qi++) {
+      const orderedIndices = displayOrder.filter(
+        (qi) => qi >= range.start && qi < range.end && qi < questions.length,
+      )
+      for (const qi of orderedIndices) {
         const q = questions[qi]
+        if (!q) continue
         const answer = answers[q.id]
         const idx = conceptCount + qi
 
@@ -138,7 +152,7 @@ export function NavGrid({
     }
 
     return groups
-  }, [sectionConfigs, sectionQuestionRanges, currentSectionIndex, submittedSectionIndices, questions, answers, conceptCount, visitedIndices, showResults, hasSections])
+  }, [sectionConfigs, sectionQuestionRanges, currentSectionIndex, submittedSectionIndices, questions, answers, conceptCount, visitedIndices, showResults, hasSections, displayOrder])
 
   // Category-grouped blocks (for non-section mode)
   const questionBlockGroups = useMemo(() => {
@@ -148,12 +162,13 @@ export function NavGrid({
     let currentCategory: string | null = null
     let currentGroup: typeof groups[0]['blocks'] = []
 
-    for (let i = 0; i < questions.length; i++) {
-      const q = questions[i]
+    for (const qi of displayOrder) {
+      const q = questions[qi]
+      if (!q) continue
       const answer = answers[q.id]
-      const idx = conceptCount + i
+      const idx = conceptCount + qi
 
-      const cat = hideCategories ? null : (q.category ?? null)
+      const cat = groupLabels?.[qi] ?? (hideCategories ? null : (q.category ?? null))
       if (cat !== currentCategory) {
         if (currentGroup.length > 0) {
           groups.push({ category: currentCategory, blocks: currentGroup })
@@ -162,7 +177,7 @@ export function NavGrid({
         currentGroup = []
       }
 
-      const label = `Q${i + 1}`
+      const label = `Q${qi + 1}`
       let color = 'q-btn'
       let icon: string | null = null
 
@@ -192,7 +207,7 @@ export function NavGrid({
       groups.push({ category: currentCategory, blocks: currentGroup })
     }
     return groups
-  }, [questions, answers, conceptCount, visitedIndices, showResults, hasSections, hideCategories])
+  }, [questions, answers, conceptCount, visitedIndices, showResults, hasSections, hideCategories, displayOrder, groupLabels])
 
   return (
     <div className="space-y-4">

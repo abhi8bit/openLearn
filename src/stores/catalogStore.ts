@@ -56,6 +56,23 @@ export const useCatalogStore = create<CatalogStore>((set) => ({
     }
   },
 
+  hydrateCatalog: async ({ exams: nextExams, books: nextBooks, chapters: nextChapters }) => {
+    // SSR data is fresh from Supabase, so it is safe to replace (including with
+    // an empty list — e.g. an exam that genuinely has no books yet).
+    set((state) => ({
+      exams: nextExams ?? state.exams,
+      books: nextBooks ?? state.books,
+      chapters: nextChapters ?? state.chapters,
+      isLoading: false,
+      error: null,
+    }))
+    await Promise.all([
+      nextExams && nextExams.length > 0 ? cacheExams(nextExams) : Promise.resolve(),
+      nextBooks && nextBooks.length > 0 ? cacheBooks(nextBooks) : Promise.resolve(),
+      nextChapters && nextChapters.length > 0 ? cacheChapters(nextChapters) : Promise.resolve(),
+    ])
+  },
+
   setExams: (exams) => set({ exams }),
   setBooks: (books) => set({ books }),
   setChapters: (chapters) => set({ chapters }),
